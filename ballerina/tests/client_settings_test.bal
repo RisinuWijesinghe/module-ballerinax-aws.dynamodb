@@ -486,3 +486,63 @@ isolated function testAssumeRoleCallFailsWithoutTheProxy() returns error? {
     test:assertEquals(currentStsRequestCount(), before);
     check dynamoDbClient.close();
 }
+
+// ---- credentialProviderConfig: the credential provider's own settings ----
+
+@test:Config {groups: [CLIENT_SETTINGS_GROUP]}
+isolated function testCredentialProviderConfigProxyIsUsedForSts() returns error? {
+    // Only the credential provider gets the proxy: STS is reached through it, the DynamoDB host is not reached at all
+    int before = currentStsRequestCount();
+    Client cpcClient = check new ({
+        auth: assumeRoleAuthConfig(UNRESOLVABLE_STS_ENDPOINT),
+        region: awsRegion,
+        endpoint: {customEndpoint: UNRESOLVABLE_DYNAMODB_ENDPOINT},
+        retryConfig: {count: 0},
+        httpVersion: http:HTTP_1_1,
+        credentialProviderConfig: {proxy: {host: "localhost", port: MOCK_PROXY_AND_STS_PORT}}
+    });
+    stream<string, Error?>|Error tables = cpcClient->listTables();
+    if tables is stream<string, Error?> {
+        record {|string value;|}|Error? next = tables.next();
+        test:assertTrue(next is Error, "the DynamoDB host must not be reached without a proxy");
+    }
+    test:assertTrue(currentStsRequestCount() > before, "the STS call did not go through the credentialProviderConfig proxy");
+    check cpcClient.close();
+}
+
+@test:Config {groups: [CLIENT_SETTINGS_GROUP]}
+isolated function testCredentialProviderConfigReplacesTheConnectionSettings() returns error? {
+    // Used as given: the connection's proxy is not carried over, so the STS host is not reached through it
+    int before = currentStsRequestCount();
+    Client cpcClient = check new ({
+        auth: assumeRoleAuthConfig(UNRESOLVABLE_STS_ENDPOINT),
+        region: awsRegion,
+        endpoint: {customEndpoint: UNRESOLVABLE_DYNAMODB_ENDPOINT},
+        proxy: {host: "localhost", port: MOCK_PROXY_AND_STS_PORT},
+        httpVersion: http:HTTP_1_1,
+        credentialProviderConfig: {retryConfig: {count: 0}}
+    });
+    stream<string, Error?>|Error tables = cpcClient->listTables();
+    if tables is stream<string, Error?> {
+        record {|string value;|}|Error? next = tables.next();
+        test:assertTrue(next is Error, "expected the call to fail without credentials");
+    }
+    test:assertEquals(currentStsRequestCount(), before);
+    check cpcClient.close();
+}
+
+@test:Config {groups: [CLIENT_SETTINGS_GROUP]}
+isolated function testInvalidCredentialProviderConfigFailsAtInit() {
+    Client|error result = new ({
+        auth: assumeRoleAuthConfig(DIRECT_STS_ENDPOINT), region: awsRegion,
+        credentialProviderConfig: {timeout: 0}
+    });
+    test:assertTrue(result is error, "an invalid credentialProviderConfig must fail at init");
+}
+
+@test:Config {groups: [CLIENT_SETTINGS_GROUP]}
+isolated function testCredentialProviderConfigIsIgnoredForStaticCredentials() returns error? {
+    // Static credentials make no STS calls, so the override is not used (not even validated)
+    Client cpcClient = check new ({auth: staticAuthConfig(), region: awsRegion, credentialProviderConfig: {timeout: 0}});
+    check cpcClient.close();
+}
