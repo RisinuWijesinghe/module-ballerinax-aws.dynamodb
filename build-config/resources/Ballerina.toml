@@ -12,11 +12,3 @@ license = ["Apache-2.0"]
 [build-options]
 observabilityIncluded = true
 
-[platform.java21]
-graalvmCompatible = true
-
-[[platform.java21.dependency]]
-groupId = "commons-codec"
-artifactId = "commons-codec"
-version = "@commons.codec.version@"
-path = "./lib/commons-codec-@commons.codec.version@.jar"

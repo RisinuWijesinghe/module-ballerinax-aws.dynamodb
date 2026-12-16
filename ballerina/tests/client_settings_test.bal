@@ -17,7 +17,6 @@
 // Tests of the HTTP settings that the connector also applies to its credential provider. They need no AWS account.
 
 import ballerina/http;
-import ballerina/io;
 import ballerina/test;
 import ballerinax/aws;
 import ballerinax/aws.auth;
@@ -437,12 +436,24 @@ isolated function testInitSucceedsWithARetryIntervalBelowANanosecond() returns e
     check dynamoClient.close();
 }
 
-// A built program only has the jars that Ballerina.toml lists, and the credential provider's HTTP client needs
-// commons-codec for proxy authentication, which no test exercises
+// Proxy credentials turn on preemptive basic auth, whose header the provider's HTTP client encodes with
+// commons-codec, which ballerinax/aws bundles: without it this fails with a NoClassDefFoundError
 @test:Config {groups: [CLIENT_SETTINGS_GROUP]}
-function testCommonsCodecIsBundledForProxyAuthentication() returns error? {
-    string toml = check io:fileReadString("Ballerina.toml");
-    test:assertTrue(toml.includes("artifactId = \"commons-codec\""), "commons-codec must be a platform dependency");
+isolated function testAssumeRoleCallGoesThroughTheProxyWithCredentials() returns error? {
+    int before = currentStsRequestCount();
+    Client dynamoDbClient = check new ({
+        auth: assumeRoleAuthConfig(UNRESOLVABLE_STS_ENDPOINT),
+        region: awsRegion,
+        endpoint: {customEndpoint: UNRESOLVABLE_DYNAMODB_ENDPOINT},
+        proxy: {host: "localhost", port: MOCK_PROXY_AND_STS_PORT, userName: "proxyuser", password: "changeme"},
+        httpVersion: http:HTTP_1_1
+    });
+    stream<string, Error?> tables = check dynamoDbClient->listTables();
+    string[] names = check from string name in tables
+        select name;
+    test:assertEquals(names, ["ProxiedTable"]);
+    test:assertTrue(currentStsRequestCount() > before, "the STS call did not reach the proxy");
+    check dynamoDbClient.close();
 }
 
 // ---- the credential provider reaches STS through the proxy of the connector ----
